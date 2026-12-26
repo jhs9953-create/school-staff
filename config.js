@@ -5,6 +5,6 @@
 // 주의: secret key(sb_secret_...)는 절대 넣지 마세요. 이 파일은 공개 저장소에 올라갑니다.
 // 두 값을 비워 두면 가짜 데이터 데모 모드로 열립니다.
 window.APP_CONFIG = {
-  SUPABASE_URL: "",
-  SUPABASE_PUBLISHABLE_KEY: ""
+  SUPABASE_URL: "https://wujgbbrrizdhjkzvftat.supabase.co",
+  SUPABASE_PUBLISHABLE_KEY: "sb_publishable_RGc5K3KigPFS5fxM-7LvlQ_5Rm-gcRC"
 };
