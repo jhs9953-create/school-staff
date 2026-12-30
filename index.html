@@ -223,6 +223,7 @@ const cfg = window.APP_CONFIG || {};
 const SUPABASE_URL = String(cfg.SUPABASE_URL || "").trim().replace(/\/rest\/v1\/?$/,"").replace(/\/$/,"");
 const SUPABASE_KEY = String(cfg.SUPABASE_PUBLISHABLE_KEY || "").trim();
 const DEMO = !(SUPABASE_URL && SUPABASE_KEY);
+const ADMIN_CONTACT = "jhs9953@gmail.com"; // 비밀번호 분실 문의처 (로그인 화면에 표시)
 let sb = null;
 if (!DEMO && window.supabase) {
   sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
@@ -245,7 +246,7 @@ const state = {
   editingResource: null,
   showNoticeForm: false,
   showResourceForm: false,
-  authMode: "login",   // login | signup
+  authMode: "login",   // login | signup | forgot(문의 안내)
   demoDept: "교육연구부",
   noticeAttachments: {},   // notice id -> 첨부 메타 배열
   formExistingAttachments: [], // 전달사항 폼의 기존 첨부
@@ -328,8 +329,19 @@ const PASSWORD_MIN = 8;
 const LOGIN_DOMAIN = "@gyeonggu-staff.example.com";
 function loginEmail(id){
   const v = String(id||"").trim().toLowerCase();
-  if (v.includes("@")) return v; // 관리자 이메일 등
-  return v + LOGIN_DOMAIN; // NEIS 아이디를 내부 로그인 주소로 변환
+  if (v.includes("@")) return v;
+  return v + LOGIN_DOMAIN; // 메일 주소로 바꾸기 전의 예전 계정용
+}
+function isLegacyAccount(email){ return String(email||"").endsWith(LOGIN_DOMAIN); }
+function isEmail(v){ return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) && !isLegacyAccount(v); }
+function authErrorText(error){
+  const code = error.code || "";
+  if (error.status === 429) return "시도가 너무 잦습니다. 잠시 뒤 다시 해 주세요.";
+  if (code === "email_address_invalid") return "메일 주소를 다시 확인해 주세요.";
+  if (code === "user_already_exists" || code === "email_exists") return "이미 가입된 메일 주소입니다. 로그인해 주세요.";
+  if (code === "weak_password") return "더 길거나 복잡한 비밀번호를 정해 주세요.";
+  if (code === "same_password") return "지금과 다른 비밀번호를 정해 주세요.";
+  return error.message;
 }
 function displayId(email){
   const v = String(email||"");
@@ -1522,24 +1534,34 @@ function renderLinks(){
 
 // ---------- 로그인/가입/승인 대기 ----------
 function renderAuth(message){
+  if (state.authMode === "forgot") {
+    app.innerHTML = `<div class="panel">
+      <h2>비밀번호를 잊으셨나요?</h2>
+      <p style="font-size:14px;line-height:1.7">관리자에게 문의하시면 본인 확인 후 임시 비밀번호를 알려 드립니다.<br>
+        문의: <a href="mailto:${ADMIN_CONTACT}" style="color:var(--accent);font-weight:700">${ADMIN_CONTACT}</a></p>
+      <p style="font-size:13px;color:var(--muted)">이름과 가입한 메일 주소를 함께 알려 주세요. 쓰던 비밀번호는 적지 마세요.
+        임시 비밀번호로 로그인하면 새 비밀번호를 정하게 됩니다.</p>
+      <button class="btn" data-action="auth-mode" data-id="login">로그인으로 돌아가기</button>
+    </div>`;
+    return;
+  }
   const signup = state.authMode === "signup";
   app.innerHTML = `<div class="panel">
     <h2>${signup ? "교직원 가입 신청" : "교직원 로그인"}</h2>
     ${message ? `<div class="notice-box">${esc(message)}</div>` : ""}
     <form class="form" id="authForm">
-      ${signup ? `
-      <label>이름<input name="name" required maxlength="30" placeholder="실명을 적어 주세요"></label>` : ""}
-      <label>NEIS 아이디<input name="loginId" required autocomplete="username" autocapitalize="none" placeholder="평소 쓰는 나이스 아이디"></label>
-      <label>비밀번호<input type="password" name="password" required autocomplete="${signup?"new-password":"current-password"}" ${signup ? `minlength="${PASSWORD_MIN}"` : ""} placeholder="${signup?"이 사이트용으로 새로 정해 주세요 (8자 이상)":""}"></label>
+      ${signup ? `<label>이름<input name="name" required maxlength="30" placeholder="실명을 적어 주세요"></label>` : ""}
+      <label>아이디 (메일 주소)<input name="loginId" ${signup ? `type="email"` : `type="text" inputmode="email"`} required autocomplete="username" autocapitalize="none" placeholder="예: teacher@example.com"></label>
+      <label>비밀번호<input type="password" name="password" required autocomplete="${signup?"new-password":"current-password"}" ${signup ? `minlength="${PASSWORD_MIN}"` : ""} placeholder="${signup?`${PASSWORD_MIN}자 이상 · 다른 곳에서 쓰지 않는 비밀번호`:""}"></label>
       ${signup ? `<label>비밀번호 확인<input type="password" name="password2" required autocomplete="new-password" placeholder="한 번 더 적어 주세요"></label>` : ""}
       <div class="error" id="authError"></div>
       <button type="submit" class="btn">${signup ? "가입 신청" : "로그인"}</button>
-      <button type="button" class="btn secondary" data-action="toggle-auth">
-        ${signup ? "이미 계정이 있어요 — 로그인" : "처음이신가요? 가입 신청"}</button>
+      <button type="button" class="btn secondary" data-action="auth-mode" data-id="${signup ? "login" : "signup"}">
+        ${signup ? "로그인으로 돌아가기" : "처음이신가요? 가입 신청"}</button>
+      ${signup ? "" : `<button type="button" class="btn secondary" data-action="auth-mode" data-id="forgot">비밀번호를 잊으셨나요?</button>`}
     </form>
-    ${signup ? "" : `<p style="font-size:13px;color:var(--muted)">비밀번호를 잊으셨나요? 관리자에게 임시 비밀번호를 요청해 주세요.</p>`}
-    ${signup ? `<p style="font-size:13px;color:var(--muted)">아이디는 평소 쓰는 NEIS 아이디를 적어 주세요. 비밀번호는 나이스 비밀번호가 아니라 이 사이트용으로 새로 정해 주세요.
-      소속 부서는 가입 때 적지 않습니다. 부서 편집자는 관리자가 승인할 때 지정합니다.
+    ${signup ? `<p style="font-size:13px;color:var(--muted)">메일 주소는 로그인 아이디로 쓰고, 관리자가 본인 확인할 때 봅니다.
+      메일 비밀번호가 아니라 이 사이트용 비밀번호를 새로 정해 주세요.<br>
       가입 후 관리자가 본인 확인을 거쳐 승인하면 모든 메뉴를 이용할 수 있습니다.</p>` : ""}
   </div>`;
 }
@@ -1565,9 +1587,10 @@ async function renderAdmin(){
     편집자는 자기 부서 전달사항·자료만 작성할 수 있습니다.
     전출 등으로 계정을 지우려면 승인을 해제하고 저장한 뒤 삭제하세요.</div>
     <div style="overflow-x:auto"><table class="users">
-      <tr><th>이름</th><th>NEIS 아이디</th><th>편집 부서</th><th>역할</th><th>승인</th><th></th></tr>
+      <tr><th>이름</th><th>아이디 (메일 주소)</th><th>편집 부서</th><th>역할</th><th>승인</th><th></th></tr>
       ${(data||[]).map(p=>`<tr data-user="${esc(p.id)}">
-        <td>${esc(p.name||"")}</td><td>${esc(displayId(p.email))}</td>
+        <td>${esc(p.name||"")}</td><td>${esc(displayId(p.email))}
+          ${isLegacyAccount(p.email) ? `<br><button class="btn secondary small" data-action="set-email" data-id="${esc(p.id)}" data-name="${esc(p.name||displayId(p.email))}">메일 주소 등록</button>` : ""}</td>
         <td><select class="u-dept">${deptOptions(p.dept,true,"미지정")}</select></td>
         <td><select class="u-role">
           <option value="staff" ${p.role==="staff"?"selected":""}>교직원</option>
@@ -1883,24 +1906,25 @@ async function saveResource(e){
 async function submitAuth(e){
   e.preventDefault();
   const f = new FormData(e.target);
-  const loginId = String(f.get("loginId")).trim().toLowerCase(), password = String(f.get("password"));
+  const loginId = String(f.get("loginId")).trim().toLowerCase(), password = String(f.get("password") || "");
   const errBox = document.getElementById("authError");
-  if (!loginId.includes("@") && !/^[a-z0-9][a-z0-9._-]*$/.test(loginId)) {
-    errBox.textContent = "NEIS 아이디는 영문·숫자로 적어 주세요."; return;
-  }
   const email = loginEmail(loginId);
+  errBox.textContent = "";
+  if (state.authMode === "signup" && !isEmail(loginId)) { errBox.textContent = "메일 주소를 정확히 적어 주세요."; return; }
   if (state.authMode === "signup") {
-    if (loginId.includes("@")) { errBox.textContent = "이메일이 아니라 아이디를 적어 주세요."; return; }
     if (password.length < PASSWORD_MIN) { errBox.textContent = `비밀번호는 ${PASSWORD_MIN}자 이상으로 정해 주세요.`; return; }
     if (password !== String(f.get("password2"))) { errBox.textContent = "비밀번호 확인이 서로 다릅니다."; return; }
-    const { error } = await sb.auth.signUp({
+    const { data, error } = await sb.auth.signUp({
       email, password,
-      options: { data: { name: String(f.get("name")).trim(), dept: "" } }
+      options: { data: { name: String(f.get("name")).trim() } }
     });
-    if (error) { errBox.textContent = error.message; return; }
+    if (error) { errBox.textContent = authErrorText(error); return; }
+    if (!data.session) { // Supabase에서 Confirm email이 켜져 있으면 여기로 온다(이 사이트는 꺼 두어야 함)
+      errBox.textContent = "가입을 마치지 못했습니다. 이미 가입한 주소인지 확인하고, 계속되면 관리자에게 문의해 주세요: " + ADMIN_CONTACT; return;
+    }
   } else {
     const { error } = await sb.auth.signInWithPassword({ email, password });
-    if (error) { errBox.textContent = "로그인에 실패했습니다. NEIS 아이디와 비밀번호를 확인해 주세요."; return; }
+    if (error) { errBox.textContent = error.status === 429 ? "시도가 너무 잦습니다. 잠시 뒤 다시 해 주세요." : "로그인에 실패했습니다. 아이디(메일 주소)와 비밀번호를 확인해 주세요."; return; }
   }
   await refreshSession();
   state.tab = "board";
@@ -1913,7 +1937,7 @@ function renderPassword(){
     ${must ? `<div class="notice-box">임시 비밀번호로 로그인하셨습니다. 새 비밀번호로 바꾼 뒤 이용할 수 있습니다.</div>` : ""}
     <form class="form" id="passwordForm">
       <label>${must ? "임시 비밀번호" : "현재 비밀번호"}<input type="password" name="current" required autocomplete="current-password"></label>
-      <label>새 비밀번호<input type="password" name="next" required minlength="${PASSWORD_MIN}" autocomplete="new-password" placeholder="${PASSWORD_MIN}자 이상 · 나이스 비밀번호와 다르게"></label>
+      <label>새 비밀번호<input type="password" name="next" required minlength="${PASSWORD_MIN}" autocomplete="new-password" placeholder="${PASSWORD_MIN}자 이상 · 다른 곳에서 쓰지 않는 비밀번호"></label>
       <label>새 비밀번호 확인<input type="password" name="next2" required autocomplete="new-password"></label>
       <div class="error" id="passwordError"></div>
       <button type="submit" class="btn">변경</button>
@@ -1931,7 +1955,7 @@ async function submitPassword(e){
   const { error: curErr } = await sb.auth.signInWithPassword({ email: state.user.email, password: current });
   if (curErr) { errBox.textContent = "현재 비밀번호가 맞지 않습니다."; return; }
   const { error } = await sb.auth.updateUser({ password: next });
-  if (error) { errBox.textContent = "변경하지 못했습니다: " + error.message; return; }
+  if (error) { errBox.textContent = "변경하지 못했습니다: " + authErrorText(error); return; }
   if (state.profile && state.profile.must_change_password) {
     const { error: flagErr } = await sb.rpc("password_changed");
     if (flagErr) { errBox.textContent = "비밀번호는 바뀌었지만 마무리하지 못했습니다. 새로고침해 주세요: " + flagErr.message; return; }
@@ -2152,7 +2176,15 @@ document.addEventListener("click", async (e)=>{
       if (res && res.file_path) await removeFromStorage([res.file_path]); }
     await loadResources(); render();
   }
-  else if (action === "toggle-auth") { state.authMode = state.authMode === "login" ? "signup" : "login"; render(); }
+  else if (action === "auth-mode") { state.authMode = id; render(); }
+  else if (action === "set-email") {
+    const mail = (prompt(`${el.dataset.name} 님이 쓸 메일 주소를 적어 주세요. 앞으로 이 주소가 로그인 아이디가 됩니다. 본인에게 직접 확인한 주소만 적으세요.`) || "").trim().toLowerCase();
+    if (!mail) return;
+    if (!isEmail(mail)) { alert("메일 주소를 정확히 적어 주세요."); return; }
+    const { error } = await sb.rpc("admin_set_email", { p_user: id, p_email: mail });
+    if (error) { alert("바꾸지 못했습니다: " + error.message); return; }
+    alert(`이제 ${mail} 주소로 로그인합니다. 비밀번호는 그대로입니다.`); render();
+  }
   else if (action === "go-login") { state.tab = "board"; state.authMode = "login"; render(); }
   else if (action === "logout") { await sb.auth.signOut(); await refreshSession(); state.tab = "board"; render(); }
   else if (action === "go-password") { state.tab = "password"; render(); }
@@ -2162,7 +2194,7 @@ document.addEventListener("click", async (e)=>{
     const temp = tempPassword();
     const { error } = await sb.rpc("admin_reset_password", { p_user: id, p_password: temp });
     if (error) { alert("재설정하지 못했습니다: " + error.message); return; }
-    prompt(`${el.dataset.name} 님의 임시 비밀번호입니다. 이 창을 닫으면 다시 볼 수 없으니 복사해서 본인에게만 전달하세요.`, temp);
+    prompt(`${el.dataset.name} 님의 임시 비밀번호입니다. 이 창을 닫으면 다시 볼 수 없으니 복사해서 본인임을 확인한 뒤 전달하세요.`, temp);
     render();
   }
   else if (action === "delete-user") {
