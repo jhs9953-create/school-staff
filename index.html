@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>경구중학교 교직원 업무지원서비스</title>
 <script src="config.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0"></script>
 <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
 <style>
   :root, [data-theme="light"]{
@@ -141,7 +141,29 @@
   .goal-box{display:flex;gap:16px;flex-wrap:wrap;margin-bottom:12px}
   .goal-box .goal{flex:1;min-width:220px}
   .goal-box .goal b{color:var(--accent)}
-  @media (max-width:760px){ .cal td{height:84px;padding:4px;font-size:12px} .cal-event{font-size:11px} }
+  .cal-none{display:none}
+  .badge.temp{background:var(--warn-bg);color:var(--warn)}
+  @media (max-width:760px){
+    .header-in{gap:8px;padding:8px 12px}
+    header h1{flex:1 0 100%;margin:0}
+    table.users th,table.users td{white-space:nowrap}
+    header .spacer{display:none}
+    nav{order:5;width:100%;flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:2px}
+    .tab-btn{flex:none;padding:7px 12px}
+    .theme-group{order:2}
+    .user-box{order:3;margin-left:auto;flex-wrap:wrap;justify-content:flex-end}
+    .theme-group .color-pick,#colorReset{display:none}
+    :root.has-colors #colorReset{display:inline-block}
+    /* 월중행사: 휴대폰에서는 행사가 있는 날만 목록으로 */
+    .cal,.cal tbody,.cal tr{display:block}
+    .cal th,.cal td.other,.cal td.no-event{display:none}
+    .cal td{display:block;height:auto;border-right:none;padding:10px 12px}
+    .cal .dnum::after{content:" (" attr(data-dow) ")"}
+    .cal .dnum::before{content:attr(data-month) "/"}
+    .cal-event{font-size:14px;padding:7px 9px}
+    .cal-add{display:none}
+    .cal-none{display:block;padding:16px}
+  }
   .color-pick{display:flex;align-items:center;gap:3px;font-size:11px;color:var(--muted)}
   .color-pick input[type="color"]{width:26px;height:26px;padding:0;border:2px solid var(--border);border-radius:50%;background:none;cursor:pointer;overflow:hidden}
   .color-pick input[type="color"]::-webkit-color-swatch-wrapper{padding:0}
@@ -263,6 +285,7 @@ const LIMIT_GUIDE = `용량이 큰 파일은 메신저로 보내 주세요. 스�
 function esc(v){
   return String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 }
+function isWebUrl(u){ return /^https?:\/\//i.test(String(u||"").trim()); }
 function ymd(d){
   // toISOString()은 UTC 기준이라 한국 시간 자정~오전 9시에 하루가 밀린다. 지역 날짜로 직접 만든다.
   const p = n => String(n).padStart(2,"0");
@@ -301,6 +324,7 @@ function isAdmin(){ return DEMO ? false : !!(state.profile && state.profile.appr
 function isEditor(){ return DEMO ? true : !!(state.profile && state.profile.approved && (state.profile.role === "editor" || state.profile.role === "admin")); }
 function isApproved(){ return DEMO ? true : !!(state.profile && state.profile.approved); }
 function myDept(){ return DEMO ? state.demoDept : (state.profile ? state.profile.dept : ""); }
+const PASSWORD_MIN = 8;
 const LOGIN_DOMAIN = "@gyeonggu-staff.example.com";
 function loginEmail(id){
   const v = String(id||"").trim().toLowerCase();
@@ -387,15 +411,25 @@ function dueParts(d){
   return { date: `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`,
            hour: d.getHours(), minute: Math.round(d.getMinutes()/10)*10 % 60 };
 }
-function collectionClosed(c){ return c && c.due_at && new Date(c.due_at) < new Date(); }
+let serverOffset = 0;       // 서버 시각 - 이 PC 시각 (PC 시계가 틀려도 마감 판단이 맞도록)
+let serverTimeOk = false;   // 서버 시각을 확인했을 때만 자동 삭제를 한다
+function serverNow(){ return new Date(Date.now() + serverOffset); }
+async function syncServerTime(){
+  if (DEMO) return;
+  const sent = Date.now();
+  const { data, error } = await sb.rpc("server_now");
+  serverTimeOk = !error && !!data;
+  if (serverTimeOk) serverOffset = new Date(data).getTime() - (sent + Date.now()) / 2;
+}
+function collectionClosed(c){ return c && c.due_at && new Date(c.due_at) < serverNow(); }
 const COLLECTION_KEEP_DAYS = 7; // 마감 후 이 기간이 지나면 게시글·제출 파일 자동 삭제
 function collectionDeleteAt(c){
   return c && c.due_at ? new Date(new Date(c.due_at).getTime() + COLLECTION_KEEP_DAYS*86400000) : null;
 }
-function collectionExpired(c){ const d = collectionDeleteAt(c); return !!d && d < new Date(); }
+function collectionExpired(c){ const d = collectionDeleteAt(c); return !!d && d < serverNow(); }
 function collectionDueBadge(c){
   if (!c.due_at) return "";
-  const diffMs = new Date(c.due_at) - new Date();
+  const diffMs = new Date(c.due_at) - serverNow();
   if (diffMs < 0) return `<span class="badge due">마감 지남</span>`;
   const days = Math.floor(diffMs / 86400000);
   if (days === 0) return `<span class="badge due">오늘 마감</span>`;
@@ -563,6 +597,7 @@ async function loadCollections(){
     return;
   }
   if (!isApproved()) { state.collections = []; state.mySubmissions = []; return; }
+  await syncServerTime();
   const { data, error } = await sb.from("collections").select("*").order("due_at", {ascending:true});
   if (error) { state.collections = []; return; } // SQL 적용 전이면 빈 목록으로 두고 다른 탭은 정상 동작
   const all = data || [];
@@ -572,21 +607,26 @@ async function loadCollections(){
     .eq("user_id", state.user.id).order("submitted_at", {ascending:true});
   state.mySubmissions = mine || [];
 }
+// 파일을 먼저 지우고 집계를 지운다. 순서가 반대면 권한 근거가 사라져 파일만 남는다.
+async function deleteCollectionWithFiles(id){
+  const { data: subs, error: readErr } = await sb.from("collection_submissions").select("storage_path").eq("collection_id", id);
+  if (readErr) return readErr;
+  const fileErr = await removeFromStorage((subs||[]).map(x=>x.storage_path));
+  if (fileErr) return fileErr;
+  const { error } = await sb.from("collections").delete().eq("id", id);
+  return error || null;
+}
 let cleaningExpired = false;
 async function cleanupExpiredCollections(expired){
   // 마감 7일 지난 집계는 집계자·관리자가 접속했을 때 게시글과 제출 파일을 함께 지운다.
   // 다른 사람이 만든 건은 그 집계자나 관리자가 들어올 때 지워진다(목록에서는 이미 숨겨짐).
-  if (cleaningExpired || DEMO) return;
+  if (cleaningExpired || DEMO || !serverTimeOk) return;
   const targets = expired.filter(c=>canManageCollection(c));
   if (!targets.length) return;
   cleaningExpired = true;
   try {
     for (const c of targets) {
-      const { data: subs } = await sb.from("collection_submissions").select("storage_path")
-        .eq("collection_id", c.id);
-      const paths = (subs||[]).map(x=>x.storage_path);
-      const { error } = await sb.from("collections").delete().eq("id", c.id);
-      if (!error) await removeFromStorage(paths);
+      await deleteCollectionWithFiles(c.id); // 실패하면 그대로 두고 다음 접속 때 다시 시도
     }
   } finally { cleaningExpired = false; }
 }
@@ -662,8 +702,9 @@ async function uploadToStorage(path, file){
   if (error) throw error;
 }
 async function removeFromStorage(paths){
-  if (!paths.length || DEMO) return;
-  await sb.storage.from(STORAGE_BUCKET).remove(paths);
+  if (!paths.length || DEMO) return null;
+  const { error } = await sb.storage.from(STORAGE_BUCKET).remove(paths);
+  return error || null;
 }
 
 // ---------- 렌더링 공통 ----------
@@ -819,12 +860,6 @@ async function doSearch(){
 // ---------- 업무자료실 ----------
 function renderResources(){
   const f = state.resFilter;
-  const list = state.resources.filter(r=>{
-    if (f.dept && r.dept !== f.dept) return false;
-    if (f.category && r.category !== f.category) return false;
-    if (f.q && !(r.title + " " + r.dept + " " + (r.note||"")).toLowerCase().includes(f.q.toLowerCase())) return false;
-    return true;
-  });
   let html = `
   <div class="toolbar">
     <input type="search" id="resSearch" placeholder="자료 검색 (제목·부서)" value="${esc(f.q)}">
@@ -838,6 +873,20 @@ function renderResources(){
   </div>`;
   if (state.showBulkResource) html += bulkResourceHtml();
   if (state.showResourceForm) html += resourceFormHtml();
+  app.innerHTML = html + `<div id="resBody"></div>`;
+  renderResourceBody();
+  bindResourceToolbar();
+}
+// 검색창은 그대로 두고 아래 결과만 다시 그린다(한글 입력이 끊기지 않게).
+function renderResourceBody(){
+  const f = state.resFilter;
+  const list = state.resources.filter(r=>{
+    if (f.dept && r.dept !== f.dept) return false;
+    if (f.category && r.category !== f.category) return false;
+    if (f.q && !(r.title + " " + r.dept + " " + (r.note||"")).toLowerCase().includes(f.q.toLowerCase())) return false;
+    return true;
+  });
+  let html = "";
   const folderView = !f.dept && !f.q && !f.category && !state.showBulkResource && !state.showResourceForm;
   if (folderView) {
     html += `<div class="res-grid">` + DEPTS.map(dept=>{
@@ -850,8 +899,7 @@ function renderResources(){
         <div class="meta"><span>자료 ${items.length}개</span>${latest ? `<span>최근 수정 ${esc(latest)}</span>` : ""}</div>
       </button>`;
     }).join("") + `</div>`;
-    app.innerHTML = html;
-    bindResourceToolbar();
+    document.getElementById("resBody").innerHTML = html;
     return;
   }
   if (f.dept && !f.q) {
@@ -876,7 +924,7 @@ function renderResources(){
       <div class="meta"><span>최종 수정 ${esc(updated)}${r.updated_by_name ? " · " + esc(r.updated_by_name) : ""}</span></div>
       <div class="meta">
         ${r.file_path ? `<button class="btn small" data-action="download-attachment" data-path="${esc(r.file_path)}" data-name="${esc(r.file_name || r.title)}">파일 다운로드</button>` : ""}
-        ${r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener"><button class="btn ${r.file_path ? "secondary" : ""} small">자료 열기</button></a>`
+        ${isWebUrl(r.url) ? `<a href="${esc(r.url)}" target="_blank" rel="noopener"><button class="btn ${r.file_path ? "secondary" : ""} small">자료 열기</button></a>`
                 : (r.file_path ? "" : `<span>링크 미등록</span>`)}
         ${canWriteDept(r.dept) ? `<button class="btn secondary small" data-action="edit-resource" data-id="${esc(r.id)}">수정</button>` : ""}
         ${(isAdmin() || (DEMO && r.created_by==="demo") || (state.user && r.created_by===state.user.id && isEditor()))
@@ -884,8 +932,7 @@ function renderResources(){
       </div>
     </section>`;
   }).join("") : `<div class="empty">자료가 없습니다.</div>`) + `</div>`;
-  app.innerHTML = html;
-  bindResourceToolbar();
+  document.getElementById("resBody").innerHTML = html;
 }
 function bindResourceToolbar(){
   ["resSearch","resDept","resCategory"].forEach(id=>{
@@ -895,10 +942,7 @@ function bindResourceToolbar(){
         dept: document.getElementById("resDept").value,
         category: document.getElementById("resCategory").value
       };
-      const pos = document.getElementById("resSearch").selectionStart;
-      render();
-      const el = document.getElementById("resSearch");
-      if (document.activeElement !== el && id === "resSearch") { el.focus(); el.setSelectionRange(pos,pos); }
+      renderResourceBody();
     });
   });
 }
@@ -1034,8 +1078,8 @@ function renderEvents(){
       const period = e.start_date!==e.end_date ? ` (${Number(e.start_date.slice(5,7))}/${Number(e.start_date.slice(8,10))}~${Number(e.end_date.slice(5,7))}/${Number(e.end_date.slice(8,10))})` : "";
       return `<button class="cal-event" data-action="edit-event" data-id="${esc(e.id)}" title="${esc(e.dept)} ${esc(e.title)}"><span class="edept">${esc(e.dept)}</span> ${esc(e.title)}${esc(period)}</button>`;
     }).join("");
-    cells += `<td class="${inMonth?"":"other"} ${dateStr===todayStr()?"today":""} ${d.getDay()===0?"sun":d.getDay()===6?"sat":""}">
-      <div class="dnum">${d.getDate()}${dateStr===todayStr()?" 오늘":""}</div>${items}
+    cells += `<td class="${inMonth?"":"other"} ${dateStr===todayStr()?"today":""} ${d.getDay()===0?"sun":d.getDay()===6?"sat":""} ${dayEvents.length?"":"no-event"}">
+      <div class="dnum" data-month="${d.getMonth()+1}" data-dow="${dayNames[d.getDay()]}">${d.getDate()}${dateStr===todayStr()?" 오늘":""}</div>${items}
       ${canWrite() && inMonth ? `<button class="cal-add" data-action="new-event" data-date="${dateStr}">+ 행사</button>` : ""}
     </td>`;
     if (i%7===6) cells += "</tr><tr>";
@@ -1060,6 +1104,7 @@ function renderEvents(){
   ${state.showGoalForm ? goalFormHtml() : ""}
   ${state.showEventForm ? eventFormHtml() : ""}
   <table class="cal"><tr>${dayNames.map(n=>`<th>${n}</th>`).join("")}</tr><tr>${cells}</tr></table>
+  ${state.events.length ? "" : `<div class="empty cal-none">이번 달에 등록된 행사가 없습니다.</div>`}
   <p style="font-size:13px;color:var(--muted)">행사를 누르면 내용을 고치거나 삭제할 수 있습니다(부서 편집자·관리자). 여러 날 이어지는 행사는 기간을 함께 적으면 매일 칸에 표시됩니다.</p>`;
 }
 function goalFormHtml(){
@@ -1338,7 +1383,7 @@ function renderCollections(){
   let html = `
   <div class="notice-box">집계 담당자가 파일 수합 건을 만들면, 해당 선생님들이 여기서 파일을 제출합니다.
   제출 파일은 본인과 집계 담당자(관리자 포함)만 볼 수 있습니다.
-  마감 후 7일이 지나면 게시글과 제출 파일이 자동 삭제되니, 집계 담당자는 그 전에 내려받아 주세요.
+  마감 후 7일이 지나면 목록에서 숨겨지고, 집계 담당자나 관리자가 접속할 때 제출 파일과 함께 삭제됩니다. 집계 담당자는 그 전에 내려받아 주세요.
   파일당 5MB · 1인당 합계 10MB까지 제출할 수 있습니다. ${LIMIT_GUIDE}</div>
   <div class="toolbar">
     <span style="font-weight:700">집계 ${sorted.length}건</span>
@@ -1359,7 +1404,7 @@ function renderCollections(){
         <span class="badge cat">${esc(c.dept)}</span>
         ${collectionDueBadge(c)}
         <span>마감 ${esc(fmtDateTime(c.due_at))}</span>
-        ${closed ? `<span class="badge due">${esc(fmtDateTime(collectionDeleteAt(c)))} 자동 삭제</span>` : ""}
+        ${closed ? `<span class="badge due">${esc(fmtDateTime(collectionDeleteAt(c)))} 이후 삭제</span>` : ""}
         ${c.allow_late ? `<span class="badge late">마감 후 제출 가능</span>` : ""}
         ${c.target_note ? `<span>대상: ${esc(c.target_note)}</span>` : `<span>대상: 전체 교직원</span>`}
         <span>집계자 ${esc(c.creator_name || "")}</span>
@@ -1485,12 +1530,14 @@ function renderAuth(message){
       ${signup ? `
       <label>이름<input name="name" required maxlength="30" placeholder="실명을 적어 주세요"></label>` : ""}
       <label>NEIS 아이디<input name="loginId" required autocomplete="username" autocapitalize="none" placeholder="평소 쓰는 나이스 아이디"></label>
-      <label>비밀번호<input type="password" name="password" required autocomplete="${signup?"new-password":"current-password"}" minlength="6" placeholder="${signup?"이 사이트용으로 새로 정해 주세요":""}"></label>
+      <label>비밀번호<input type="password" name="password" required autocomplete="${signup?"new-password":"current-password"}" ${signup ? `minlength="${PASSWORD_MIN}"` : ""} placeholder="${signup?"이 사이트용으로 새로 정해 주세요 (8자 이상)":""}"></label>
+      ${signup ? `<label>비밀번호 확인<input type="password" name="password2" required autocomplete="new-password" placeholder="한 번 더 적어 주세요"></label>` : ""}
       <div class="error" id="authError"></div>
       <button type="submit" class="btn">${signup ? "가입 신청" : "로그인"}</button>
       <button type="button" class="btn secondary" data-action="toggle-auth">
         ${signup ? "이미 계정이 있어요 — 로그인" : "처음이신가요? 가입 신청"}</button>
     </form>
+    ${signup ? "" : `<p style="font-size:13px;color:var(--muted)">비밀번호를 잊으셨나요? 관리자에게 임시 비밀번호를 요청해 주세요.</p>`}
     ${signup ? `<p style="font-size:13px;color:var(--muted)">아이디는 평소 쓰는 NEIS 아이디를 적어 주세요. 비밀번호는 나이스 비밀번호가 아니라 이 사이트용으로 새로 정해 주세요.
       소속 부서는 가입 때 적지 않습니다. 부서 편집자는 관리자가 승인할 때 지정합니다.
       가입 후 관리자가 본인 확인을 거쳐 승인하면 모든 메뉴를 이용할 수 있습니다.</p>` : ""}
@@ -1515,7 +1562,8 @@ async function renderAdmin(){
   app.innerHTML = `
     <div class="notice-box">승인 대기 ${pending}명 · 전체 ${(data||[]).length}명.
     승인 전에 신청자가 본인인지 학교에서 쓰는 채널(메신저·대면)로 확인하세요.
-    편집자는 자기 부서 전달사항·자료만 작성할 수 있습니다.</div>
+    편집자는 자기 부서 전달사항·자료만 작성할 수 있습니다.
+    전출 등으로 계정을 지우려면 승인을 해제하고 저장한 뒤 삭제하세요.</div>
     <div style="overflow-x:auto"><table class="users">
       <tr><th>이름</th><th>NEIS 아이디</th><th>편집 부서</th><th>역할</th><th>승인</th><th></th></tr>
       ${(data||[]).map(p=>`<tr data-user="${esc(p.id)}">
@@ -1527,7 +1575,11 @@ async function renderAdmin(){
           <option value="admin" ${p.role==="admin"?"selected":""}>관리자</option>
         </select></td>
         <td><input type="checkbox" class="u-approved" ${p.approved?"checked":""}></td>
-        <td><button class="btn small" data-action="save-user" data-id="${esc(p.id)}">저장</button></td>
+        <td><button class="btn small" data-action="save-user" data-id="${esc(p.id)}">저장</button>
+          ${p.id === state.user.id ? "" : p.approved
+            ? `<button class="btn secondary small" data-action="reset-password" data-id="${esc(p.id)}" data-name="${esc(p.name||displayId(p.email))}">임시 비밀번호</button>`
+            : `<button class="btn danger small" data-action="delete-user" data-id="${esc(p.id)}" data-name="${esc(p.name||displayId(p.email))}">삭제</button>`}
+          ${p.must_change_password ? `<span class="badge temp">임시 비밀번호 사용 중</span>` : ""}</td>
       </tr>`).join("")}
     </table></div>`;
 }
@@ -1544,14 +1596,58 @@ function renderHeader(){
   const box = document.getElementById("userBox");
   if (DEMO) box.innerHTML = `<span>데모 편집자</span>`;
   else if (state.user) box.innerHTML = `<span>${esc(myName())}${state.profile ? (state.profile.dept ? " · " + esc(state.profile.dept) : "") + " · " + esc({admin:"관리자",editor:"편집자",staff:"교직원"}[state.profile.role]||"") : ""}${isApproved()?"":" (승인 대기)"}</span>
+    ${isApproved() ? `<button class="btn secondary small" data-action="go-password">비밀번호 변경</button>` : ""}
     <button class="btn secondary small" data-action="logout">로그아웃</button>`;
   else box.innerHTML = `<button class="btn small" data-action="go-login">로그인</button>`;
 }
+// 화면을 다시 그려도 쓰던 내용·고른 파일·펼친 글이 사라지지 않게 보관했다가 되돌린다.
+function formKey(id){
+  const e = {noticeForm:state.editingNotice, resourceForm:state.editingResource, eventForm:state.editingEvent,
+             meetingForm:state.editingMeeting, collectionForm:state.editingCollection}[id];
+  const extra = id === "eventForm" ? state.eventFormDate : id === "goalForm" ? state.eventMonth : id === "authForm" ? state.authMode : "";
+  return [state.user ? state.user.id : "", id, e ? e.id : "new", extra].join("|");
+}
+function takeDraft(){
+  const d = { forms:{}, files:{}, open:[] };
+  app.querySelectorAll("form[id]").forEach(f=>{
+    d.forms[f.dataset.key] = Array.from(f.elements)
+      .filter(x=>x.name && !["file","password","submit","button"].includes(x.type))
+      .map(x=>[x.name, x.type === "checkbox" ? x.checked : x.value]);
+  });
+  app.querySelectorAll('input[type="file"][id]').forEach(x=>{
+    if (x.files.length) d.files[(x.form ? x.form.dataset.key : "") + "#" + x.id] = x.files;
+  });
+  d.open = Array.from(app.querySelectorAll(".notice.open")).map(x=>x.id);
+  return d;
+}
+function putDraft(d){
+  app.querySelectorAll("form[id]").forEach(f=>{
+    f.dataset.key = formKey(f.id);
+    (d.forms[f.dataset.key] || []).forEach(([name, v])=>{
+      const x = f.elements.namedItem(name);
+      if (!x) return;
+      if (x.type === "checkbox") x.checked = v; else x.value = v;
+    });
+  });
+  app.querySelectorAll('input[type="file"][id]').forEach(x=>{
+    const files = d.files[(x.form ? x.form.dataset.key : "") + "#" + x.id];
+    if (files) x.files = files;
+  });
+  d.open.forEach(id=>{ const n = document.getElementById(id); if (n) n.classList.add("open"); });
+}
 function render(){
+  const draft = takeDraft();
+  renderView();
+  putDraft(draft);
+}
+function renderView(){
   renderHeader();
   if (!DEMO && !isApproved()) {
     if (state.user) renderPending(); else renderAuth();
     bindForms(); return;
+  }
+  if (!DEMO && (state.tab === "password" || state.profile.must_change_password)) {
+    renderPassword(); bindForms(); return;
   }
   if (state.tab === "board") renderBoard();
   else if (state.tab === "events") renderEvents();
@@ -1571,6 +1667,8 @@ function bindForms(){
   if (brf) brf.addEventListener("submit", saveBulkResources);
   const af = document.getElementById("authForm");
   if (af) af.addEventListener("submit", submitAuth);
+  const pf = document.getElementById("passwordForm");
+  if (pf) pf.addEventListener("submit", submitPassword);
   const ef = document.getElementById("eventForm");
   if (ef) ef.addEventListener("submit", saveEvent);
   const gf = document.getElementById("goalForm");
@@ -1726,6 +1824,7 @@ async function submitCollectionFiles(collectionId){
       }
     }
   }
+  if (input) input.value = ""; // 이미 처리한 파일이 다시 제출되지 않게 비운다
   await loadCollections();
   await loadCollectionDetail(collectionId);
   render();
@@ -1748,6 +1847,9 @@ async function saveResource(e){
     note: String(f.get("note")||"").trim(),
     updated_by_name: myName()
   };
+  if (payload.url && !isWebUrl(payload.url)) {
+    errBox.textContent = "링크 주소는 https:// 또는 http:// 로 시작해야 합니다."; return;
+  }
   const oldPath = state.editingResource ? (state.editingResource.file_path || "") : "";
   if (newFile) {
     payload.file_name = newFile.name;
@@ -1788,6 +1890,9 @@ async function submitAuth(e){
   }
   const email = loginEmail(loginId);
   if (state.authMode === "signup") {
+    if (loginId.includes("@")) { errBox.textContent = "이메일이 아니라 아이디를 적어 주세요."; return; }
+    if (password.length < PASSWORD_MIN) { errBox.textContent = `비밀번호는 ${PASSWORD_MIN}자 이상으로 정해 주세요.`; return; }
+    if (password !== String(f.get("password2"))) { errBox.textContent = "비밀번호 확인이 서로 다릅니다."; return; }
     const { error } = await sb.auth.signUp({
       email, password,
       options: { data: { name: String(f.get("name")).trim(), dept: "" } }
@@ -1800,6 +1905,49 @@ async function submitAuth(e){
   await refreshSession();
   state.tab = "board";
   await loadBoard(); await loadCollections(); render();
+}
+function renderPassword(){
+  const must = !!(state.profile && state.profile.must_change_password);
+  app.innerHTML = `<div class="panel">
+    <h2>비밀번호 변경</h2>
+    ${must ? `<div class="notice-box">임시 비밀번호로 로그인하셨습니다. 새 비밀번호로 바꾼 뒤 이용할 수 있습니다.</div>` : ""}
+    <form class="form" id="passwordForm">
+      <label>${must ? "임시 비밀번호" : "현재 비밀번호"}<input type="password" name="current" required autocomplete="current-password"></label>
+      <label>새 비밀번호<input type="password" name="next" required minlength="${PASSWORD_MIN}" autocomplete="new-password" placeholder="${PASSWORD_MIN}자 이상 · 나이스 비밀번호와 다르게"></label>
+      <label>새 비밀번호 확인<input type="password" name="next2" required autocomplete="new-password"></label>
+      <div class="error" id="passwordError"></div>
+      <button type="submit" class="btn">변경</button>
+      ${must ? "" : `<button type="button" class="btn secondary" data-action="cancel-password">취소</button>`}
+    </form></div>`;
+}
+async function submitPassword(e){
+  e.preventDefault();
+  const f = new FormData(e.target);
+  const current = String(f.get("current")), next = String(f.get("next"));
+  const errBox = document.getElementById("passwordError");
+  if (next.length < PASSWORD_MIN) { errBox.textContent = `새 비밀번호는 ${PASSWORD_MIN}자 이상이어야 합니다.`; return; }
+  if (next !== String(f.get("next2"))) { errBox.textContent = "새 비밀번호 확인이 서로 다릅니다."; return; }
+  if (next === current) { errBox.textContent = "지금과 다른 비밀번호를 정해 주세요."; return; }
+  const { error: curErr } = await sb.auth.signInWithPassword({ email: state.user.email, password: current });
+  if (curErr) { errBox.textContent = "현재 비밀번호가 맞지 않습니다."; return; }
+  const { error } = await sb.auth.updateUser({ password: next });
+  if (error) { errBox.textContent = "변경하지 못했습니다: " + error.message; return; }
+  if (state.profile && state.profile.must_change_password) {
+    const { error: flagErr } = await sb.rpc("password_changed");
+    if (flagErr) { errBox.textContent = "비밀번호는 바뀌었지만 마무리하지 못했습니다. 새로고침해 주세요: " + flagErr.message; return; }
+  }
+  await refreshSession();
+  state.tab = "board"; await loadBoard();
+  alert("비밀번호를 변경했습니다."); render();
+}
+function tempPassword(){
+  const chars = "abcdefghjkmnpqrstuvwxyz23456789"; // 헷갈리는 글자(i,l,o,0,1) 제외
+  let out = "";
+  while (out.length < 12) {
+    const b = crypto.getRandomValues(new Uint8Array(1))[0];
+    if (b < 248) out += chars[b % 31];
+  }
+  return out;
 }
 async function refreshSession(){
   if (DEMO) return;
@@ -1929,9 +2077,10 @@ document.addEventListener("click", async (e)=>{
     } else {
       await loadNoticeAttachments([id]);
       const paths = (state.noticeAttachments[id] || []).map(a=>a.storage_path);
+      const fileErr = await removeFromStorage(paths); // 글이 남아 있어야 첨부를 지울 권한이 있다
+      if (fileErr) { alert("첨부 파일을 지우지 못했습니다: " + fileErr.message); return; }
       const { error } = await sb.from("notices").delete().eq("id", id);
       if (error) { alert(error.message); return; }
-      await removeFromStorage(paths); // 본인/관리자 파일만 지워지고 나머지는 남을 수 있음
     }
     await loadBoard(); render();
   }
@@ -1948,11 +2097,8 @@ document.addEventListener("click", async (e)=>{
       demoCollectionData = demoCollectionData.filter(c=>c.id!==id);
       demoSubmissionData = demoSubmissionData.filter(s=>s.collection_id!==id);
     } else {
-      await loadCollectionDetail(id);
-      const paths = (state.collectionSubmissions[id] || []).map(s=>s.storage_path);
-      const { error } = await sb.from("collections").delete().eq("id", id);
-      if (error) { alert(error.message); return; }
-      await removeFromStorage(paths);
+      const error = await deleteCollectionWithFiles(id);
+      if (error) { alert("삭제하지 못했습니다: " + error.message); return; }
     }
     if (state.selectedCollectionId === id) state.selectedCollectionId = null;
     await loadCollections(); render();
@@ -2009,9 +2155,32 @@ document.addEventListener("click", async (e)=>{
   else if (action === "toggle-auth") { state.authMode = state.authMode === "login" ? "signup" : "login"; render(); }
   else if (action === "go-login") { state.tab = "board"; state.authMode = "login"; render(); }
   else if (action === "logout") { await sb.auth.signOut(); await refreshSession(); state.tab = "board"; render(); }
+  else if (action === "go-password") { state.tab = "password"; render(); }
+  else if (action === "cancel-password") { state.tab = "board"; render(); }
+  else if (action === "reset-password") {
+    if (!confirm(`${el.dataset.name} 님의 비밀번호를 임시 비밀번호로 바꿀까요? 모든 기기에서 로그아웃됩니다.`)) return;
+    const temp = tempPassword();
+    const { error } = await sb.rpc("admin_reset_password", { p_user: id, p_password: temp });
+    if (error) { alert("재설정하지 못했습니다: " + error.message); return; }
+    prompt(`${el.dataset.name} 님의 임시 비밀번호입니다. 이 창을 닫으면 다시 볼 수 없으니 복사해서 본인에게만 전달하세요.`, temp);
+    render();
+  }
+  else if (action === "delete-user") {
+    if (!confirm(`${el.dataset.name} 님의 계정을 삭제할까요? 집계에 제출한 파일도 함께 삭제되며 되돌릴 수 없습니다.`)) return;
+    const { data: subs, error: subErr } = await sb.from("collection_submissions").select("storage_path").eq("user_id", id);
+    if (subErr) { alert(subErr.message); return; }
+    const fileErr = await removeFromStorage((subs||[]).map(x=>x.storage_path));
+    if (fileErr) { alert("제출 파일을 지우지 못했습니다: " + fileErr.message); return; }
+    const { error } = await sb.rpc("admin_delete_user", { p_user: id });
+    if (error) { alert("삭제하지 못했습니다: " + error.message); return; }
+    render();
+  }
   else if (action === "recheck") { await refreshSession(); await loadBoard(); render(); }
   else if (action === "save-user") {
     const row = el.closest("tr");
+    if (id === state.user.id && (row.querySelector(".u-role").value !== "admin" || !row.querySelector(".u-approved").checked)) {
+      alert("본인의 관리자 권한은 스스로 해제할 수 없습니다."); return;
+    }
     const { error } = await sb.from("profiles").update({
       dept: row.querySelector(".u-dept").value,
       role: row.querySelector(".u-role").value,
@@ -2053,6 +2222,7 @@ function mixHex(a, b, ratio){   // a를 ratio만큼, b를 나머지
   return "#" + ca.map((v,i)=>Math.round(v*ratio + cb[i]*(1-ratio)).toString(16).padStart(2,"0")).join("");
 }
 function applyCustomColors(colors){
+  document.documentElement.classList.toggle("has-colors", !!colors);
   const root = document.documentElement.style;
   const vars = ["--bg","--surface","--surface2","--text","--muted","--border","--accent","--accent-text","--accent-soft"];
   if (!colors) { vars.forEach(v=>root.removeProperty(v)); return; }
@@ -2114,8 +2284,13 @@ syncColorInputs();
   await loadResources();
   render();
   if (!DEMO && sb) {
-    sb.auth.onAuthStateChange(async ()=>{
-      await refreshSession(); await loadBoard(); await loadCollections(); render();
+    // 창을 다시 볼 때마다 오는 신호는 무시하고, 로그인한 사람이 실제로 바뀐 때만 다시 불러온다.
+    sb.auth.onAuthStateChange((_event, session)=>{
+      const now = session ? session.user.id : null;
+      if (now === (state.user ? state.user.id : null)) return;
+      setTimeout(async ()=>{
+        await refreshSession(); await loadBoard(); await loadCollections(); await loadResources(); render();
+      }, 0);
     });
   }
 })();
