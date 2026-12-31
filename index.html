@@ -10,14 +10,14 @@
 <style>
   :root, [data-theme="light"]{
     --bg:#f2f6f9; --surface:#ffffff; --surface2:#e8eff5; --text:#13293d; --muted:#50647a;
-    --border:#d3dee8; --accent:#104c82; --accent-text:#ffffff; --accent-soft:#dfecf7; --sky:#007cc8;
+    --border:#d3dee8; --accent:#104c82; --accent-text:#ffffff; --accent-soft:#dfecf7; --sky:#007cc8; --holiday:#c62828; --holiday-bg:#fdeceb;
     --must:#944600; --must-bg:#fdead3; --due:#b3261e; --due-bg:#fbe4e1;
     --submit:#3d6612; --submit-bg:#e6f2d3; --warn-bg:#fef9c3; --warn:#854d0e;
     --shadow:0 1px 3px rgba(20,35,55,.10);
   }
   [data-theme="dark"]{
     --bg:#0e1622; --surface:#172335; --surface2:#1f3049; --text:#e8eff7; --muted:#9db2c7;
-    --border:#2c425e; --accent:#6cb6ee; --accent-text:#0b1524; --sky:#6cb6ee; --accent-soft:#21395c;
+    --border:#2c425e; --accent:#6cb6ee; --accent-text:#0b1524; --sky:#6cb6ee; --holiday:#ff8f87; --holiday-bg:#3a1f26; --accent-soft:#21395c;
     --must:#fdba74; --must-bg:#4a2c14; --due:#fca5a5; --due-bg:#4c1d1d;
     --submit:#6ee7b7; --submit-bg:#123c2e; --warn-bg:#453a12; --warn:#fde68a;
     --shadow:0 1px 3px rgba(0,0,0,.45);
@@ -133,8 +133,11 @@
   .cal td.other{opacity:.38;background:var(--surface2)}
   .cal td.today{outline:2px solid var(--accent);outline-offset:-2px}
   .cal .dnum{font-weight:700;margin-bottom:4px}
-  .cal td.sun .dnum{color:#c0392b}
   .cal td.sat .dnum{color:#2471a3}
+  .cal td.sun .dnum,.cal td.holiday .dnum{color:var(--holiday)}
+  .cal .hname{color:var(--holiday);font-weight:700;font-size:12px;margin:-2px 0 4px}
+  .cal-event.off{background:var(--holiday-bg);border-color:var(--holiday)}
+  .cal-event.off,.cal-event.off .edept{color:var(--holiday)}
   .cal-event{display:block;width:100%;text-align:left;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);padding:3px 5px;margin:3px 0;font-size:12px;line-height:1.35;cursor:pointer;white-space:pre-wrap;word-break:break-word}
   .cal-event .edept{font-weight:700;color:var(--accent)}
   .cal-add{display:block;width:100%;border:1px dashed var(--border);border-radius:6px;background:transparent;color:var(--muted);padding:2px;margin-top:3px;font-size:12px;cursor:pointer}
@@ -156,6 +159,7 @@
     .cal .dnum::after{content:" (" attr(data-dow) ")"}
     .cal .dnum::before{content:attr(data-month) "/"}
     .cal-event{font-size:14px;padding:7px 9px}
+    .cal .hname{font-size:14px}
     .cal-add{display:none}
     .cal-none{display:block;padding:16px}
   }
@@ -1146,6 +1150,73 @@ async function loadEvents(){
   const { data: goal } = await sb.from("month_goals").select("*").eq("ym", state.eventMonth).maybeSingle();
   state.monthGoal = goal || null;
 }
+// ---------- 공휴일 (「관공서의 공휴일에 관한 규정」 2026. 5. 시행 기준) ----------
+// 음력 명절의 양력 날짜: [설날, 부처님 오신 날, 추석]. 2036년부터는 여기에 한 줄씩 추가한다.
+const LUNAR_HOLIDAYS = {
+  2026:["02-17","05-24","09-25"], 2027:["02-07","05-13","09-15"], 2028:["01-27","05-02","10-03"],
+  2029:["02-13","05-20","09-22"], 2030:["02-03","05-09","09-12"], 2031:["01-23","05-28","10-01"],
+  2032:["02-11","05-16","09-19"], 2033:["01-31","05-06","09-08"], 2034:["02-19","05-25","09-27"],
+  2035:["02-08","05-15","09-16"]
+};
+// 임시공휴일·선거일처럼 그때그때 정해지는 날을 전체 달력에 넣으려면 여기에 적는다. 예: "2028-04-12":"국회의원 선거일"
+const EXTRA_HOLIDAYS = {};
+const holidayCache = {};
+function addDays(dateStr, n){
+  const d = new Date(dateStr+"T00:00:00Z"); d.setUTCDate(d.getUTCDate()+n);
+  return d.toISOString().slice(0,10);
+}
+function holidaysOf(year){
+  if (holidayCache[year]) return holidayCache[year];
+  const map = {};                       // 날짜 → 이름 목록
+  const lunar = LUNAR_HOLIDAYS[year];
+  if (!lunar) return holidayCache[year] = map;
+  const days = [];                      // sub: "any" 토·일·겹침, "sun" 일·겹침, "" 대체공휴일 없음
+  const add = (date, name, sub) => { days.push({date, name, sub}); (map[date] = map[date] || []).push(name); };
+  const y = year + "-", seol = y+lunar[0], chu = y+lunar[2];
+  add(y+"01-01","신정","");
+  add(addDays(seol,-1),"설날 연휴","sun"); add(seol,"설날","sun"); add(addDays(seol,1),"설날 연휴","sun");
+  add(y+"03-01","삼일절","any"); add(y+"05-01","노동절","any"); add(y+"05-05","어린이날","any");
+  add(y+lunar[1],"부처님 오신 날","any"); add(y+"06-06","현충일",""); add(y+"07-17","제헌절","any");
+  add(y+"08-15","광복절","any");
+  add(addDays(chu,-1),"추석 연휴","sun"); add(chu,"추석","sun"); add(addDays(chu,1),"추석 연휴","sun");
+  add(y+"10-03","개천절","any"); add(y+"10-09","한글날","any"); add(y+"12-25","성탄절","any");
+  Object.keys(EXTRA_HOLIDAYS).filter(d=>d.startsWith(y)).forEach(d=>add(d, EXTRA_HOLIDAYS[d], ""));
+  const dow = d => new Date(d+"T00:00:00Z").getUTCDay();
+  const done = {};
+  days.slice().sort((a,b)=>a.date.localeCompare(b.date)).forEach(h=>{
+    if (!h.sub || done[h.date]) return;
+    const w = dow(h.date);
+    if (!(w === 0 || (w === 6 && h.sub === "any") || days.filter(x=>x.date===h.date).length > 1)) return;
+    done[h.date] = true;
+    let d = addDays(h.date, 1);
+    while (map[d] || dow(d) === 0 || dow(d) === 6) d = addDays(d, 1);
+    map[d] = [`대체공휴일(${h.name.replace(" 연휴","")})`];
+  });
+  return holidayCache[year] = map;
+}
+function holidayName(dateStr){ return (holidaysOf(Number(dateStr.slice(0,4)))[dateStr] || []).join(" · "); }
+function isWeekend(dateStr){ const w = new Date(dateStr+"T00:00:00").getDay(); return w === 0 || w === 6; }
+function eventOnDate(e, dateStr){
+  return e.start_date<=dateStr && e.end_date>=dateStr && !(e.skip_weekends && isWeekend(dateStr));
+}
+// 기간 안의 전체 날수와 토·일 날수
+function countDays(start, end){
+  const a = new Date(start+"T00:00:00Z"), b = new Date(end+"T00:00:00Z");
+  if (isNaN(a) || isNaN(b) || b < a) return { all:0, weekend:0 };
+  const all = Math.round((b-a)/864e5) + 1, w = a.getUTCDay();
+  let weekend = Math.floor(all/7)*2;
+  for (let i=0; i<all%7; i++) if ([0,6].includes((w+i)%7)) weekend++;
+  return { all, weekend };
+}
+function updateWeekendOption(){
+  const f = document.getElementById("eventForm"), box = document.getElementById("weekendOption");
+  if (!f || !box) return;
+  const n = countDays(f.elements.start_date.value, f.elements.end_date.value);
+  box.hidden = !(n.all > 1 && n.weekend);   // 여러 날이고 주말이 낀 기간에만 보인다
+  document.getElementById("weekendHint").textContent = f.elements.skip_weekends.checked
+    ? `${n.all}일 중 토·일 ${n.weekend}일을 빼고 ${n.all-n.weekend}일에 표시합니다.`
+    : `${n.all}일 모두 표시합니다. (토·일 ${n.weekend}일 포함)`;
+}
 function renderEvents(){
   if (!DEMO && !isApproved()) {
     app.innerHTML = `<div class="panel"><h2>월중행사</h2>
@@ -1158,18 +1229,20 @@ function renderEvents(){
   const weeks = Math.ceil((firstDow + r.days) / 7);   // 보통 5주, 달에 따라 6주
   const startCell = new Date(r.y, r.m-1, 1-firstDow);
   const dayNames = ["일","월","화","수","목","금","토"];
-  let cells = "";
+  let cells = "", holidayCount = 0;
   for (let i=0; i<weeks*7; i++) {
     const d = new Date(startCell); d.setDate(startCell.getDate()+i);
     const dateStr = ymd(d);
     const inMonth = d.getMonth() === r.m-1;
-    const dayEvents = state.events.filter(e=>e.start_date<=dateStr && e.end_date>=dateStr);
+    const dayEvents = state.events.filter(e=>eventOnDate(e, dateStr));
+    const hol = holidayName(dateStr);
+    if (hol && inMonth) holidayCount++;
     const items = dayEvents.map(e=>{
       const period = e.start_date!==e.end_date ? ` (${Number(e.start_date.slice(5,7))}/${Number(e.start_date.slice(8,10))}~${Number(e.end_date.slice(5,7))}/${Number(e.end_date.slice(8,10))})` : "";
-      return `<button class="cal-event" data-action="edit-event" data-id="${esc(e.id)}" title="${esc(e.dept)} ${esc(e.title)}"><span class="edept">${esc(e.dept)}</span> ${esc(e.title)}${esc(period)}</button>`;
+      return `<button class="cal-event ${e.is_holiday?"off":""}" data-action="edit-event" data-id="${esc(e.id)}" title="${esc(e.dept)} ${esc(e.title)}${e.is_holiday ? " (학교 휴일)" : ""}${e.skip_weekends ? " (토·일 제외)" : ""}"><span class="edept">${esc(e.dept)}</span> ${esc(e.title)}${esc(period)}</button>`;
     }).join("");
-    cells += `<td class="${inMonth?"":"other"} ${dateStr===todayStr()?"today":""} ${d.getDay()===0?"sun":d.getDay()===6?"sat":""} ${dayEvents.length?"":"no-event"}">
-      <div class="dnum" data-month="${d.getMonth()+1}" data-dow="${dayNames[d.getDay()]}">${d.getDate()}${dateStr===todayStr()?" 오늘":""}</div>${items}
+    cells += `<td class="${inMonth?"":"other"} ${dateStr===todayStr()?"today":""} ${d.getDay()===0?"sun":d.getDay()===6?"sat":""} ${hol || dayEvents.some(e=>e.is_holiday) ? "holiday" : ""} ${dayEvents.length || hol ? "" : "no-event"}">
+      <div class="dnum" data-month="${d.getMonth()+1}" data-dow="${dayNames[d.getDay()]}">${d.getDate()}${dateStr===todayStr()?" 오늘":""}</div>${hol ? `<div class="hname">${esc(hol)}</div>` : ""}${items}
       ${canWrite() && inMonth ? `<button class="cal-add" data-action="new-event" data-date="${dateStr}">+ 행사</button>` : ""}
     </td>`;
     if (i%7===6) cells += "</tr><tr>";
@@ -1194,8 +1267,8 @@ function renderEvents(){
   ${state.showGoalForm ? goalFormHtml() : ""}
   ${state.showEventForm ? eventFormHtml() : ""}
   <table class="cal"><tr>${dayNames.map(n=>`<th>${n}</th>`).join("")}</tr><tr>${cells}</tr></table>
-  ${state.events.length ? "" : `<div class="empty cal-none">이번 달에 등록된 행사가 없습니다.</div>`}
-  <p style="font-size:13px;color:var(--muted)">행사를 누르면 내용을 고치거나 삭제할 수 있습니다(부서 편집자·관리자). 여러 날 이어지는 행사는 기간을 함께 적으면 매일 칸에 표시됩니다.</p>`;
+  ${state.events.length || holidayCount ? "" : `<div class="empty cal-none">이번 달에 등록된 행사가 없습니다.</div>`}
+  <p style="font-size:13px;color:var(--muted)">행사를 누르면 내용을 고치거나 삭제할 수 있습니다(부서 편집자·관리자). 여러 날 이어지는 행사는 기간을 함께 적으면 매일 칸에 표시되고, 토·일은 빼도록 고를 수 있습니다.<br>공휴일과 대체공휴일은 자동으로 표시됩니다. 임시공휴일·선거일·재량휴업일은 행사로 등록하면서 '날짜를 붉은색으로 표시'를 선택해 주세요.${LUNAR_HOLIDAYS[r.y] ? "" : ` <b>${r.y}년 공휴일은 아직 준비되지 않았습니다.</b>`}</p>`;
 }
 function goalFormHtml(){
   const g = state.monthGoal || {};
@@ -1218,6 +1291,11 @@ function eventFormHtml(){
         <label>시작 날짜<input type="date" name="start_date" value="${esc(e.start_date)}" required></label>
         <label>마치는 날짜<input type="date" name="end_date" value="${esc(e.end_date)}" required></label>
       </div>
+      <div id="weekendOption" hidden>
+        <label style="display:flex;flex-direction:row;align-items:center;gap:7px;font-size:14px"><input type="checkbox" name="skip_weekends" ${e.skip_weekends?"checked":""} style="width:18px;height:18px;margin:0"> 토·일 제외</label>
+        <div id="weekendHint" aria-live="polite" style="font-size:13px;color:var(--muted);margin-top:3px"></div>
+      </div>
+      <label style="display:flex;flex-direction:row;align-items:center;gap:7px;font-size:14px;color:var(--holiday)"><input type="checkbox" name="is_holiday" ${e.is_holiday?"checked":""} style="width:18px;height:18px;margin:0"> 날짜를 붉은색으로 표시 (재량휴업일 등 학교 휴일)</label>
       <label>부서<input name="dept" value="${esc(e.dept)}" list="eventDeptList" maxlength="40" placeholder="예: 교육연구부, 일일보안담당"></label>
       <datalist id="eventDeptList">${DEPTS.concat(["일일보안담당"]).map(d=>`<option value="${esc(d)}">`).join("")}</datalist>
       <label>행사 내용<textarea name="title" rows="3" required maxlength="500" placeholder="예: 교무회의(15:50~, 미래융합실)">${esc(e.title)}</textarea></label>
@@ -1245,16 +1323,27 @@ async function saveEvent(e){
   if (payload.end_date < payload.start_date) {
     errBox.textContent = "마치는 날짜가 시작 날짜보다 빠릅니다."; return;
   }
+  const days = countDays(payload.start_date, payload.end_date);
+  const skip = f.has("skip_weekends") && days.all > 1 && days.weekend > 0;
+  if (skip && days.all === days.weekend) {
+    errBox.textContent = "토·일만 있는 기간입니다. '토·일 제외'를 풀어 주세요."; return;
+  }
+  // 이 기능을 쓸 때만 보내서, DB에 칸을 추가하기 전에도 일반 행사는 저장된다
+  if (skip || (state.editingEvent && state.editingEvent.skip_weekends)) payload.skip_weekends = skip;
+  const off = f.has("is_holiday");
+  if (off || (state.editingEvent && state.editingEvent.is_holiday)) payload.is_holiday = off;
+  const saveError = err => /skip_weekends|is_holiday/.test(err.message || "")
+    ? "토·일 제외와 붉은색 표시 기능의 DB 설정이 아직 없습니다. 관리자가 event_weekend.sql을 실행해야 합니다." : err.message;
   if (DEMO) {
     if (state.editingEvent) Object.assign(state.editingEvent, payload);
     else demoEventData.push({...payload, id:"demo-ev-"+(++demoSeq), created_by:"demo", creator_name:myName()});
   } else if (state.editingEvent) {
     const { error } = await sb.from("month_events").update(payload).eq("id", state.editingEvent.id);
-    if (error) { errBox.textContent = error.message; return; }
+    if (error) { errBox.textContent = saveError(error); return; }
   } else {
     const { error } = await sb.from("month_events")
       .insert({...payload, created_by: state.user.id, creator_name: myName()});
-    if (error) { errBox.textContent = error.message; return; }
+    if (error) { errBox.textContent = saveError(error); return; }
   }
   state.eventMonth = payload.start_date.slice(0,7);
   state.editingEvent = null; state.showEventForm = false;
@@ -1750,6 +1839,7 @@ function render(){
   const draft = takeDraft();
   renderView();
   putDraft(draft);
+  updateWeekendOption();
 }
 function renderView(){
   renderHeader();
@@ -1781,7 +1871,7 @@ function bindForms(){
   const pf = document.getElementById("passwordForm");
   if (pf) pf.addEventListener("submit", submitPassword);
   const ef = document.getElementById("eventForm");
-  if (ef) ef.addEventListener("submit", saveEvent);
+  if (ef) { ef.addEventListener("submit", saveEvent); ef.addEventListener("input", updateWeekendOption); }
   const gf = document.getElementById("goalForm");
   if (gf) gf.addEventListener("submit", saveGoal);
   const mf = document.getElementById("meetingForm");
